@@ -4,13 +4,10 @@ Add-Type -AssemblyName System.Drawing
 $ApiKey = $env:TWELVEDATA_API_KEY
 if (-not $ApiKey) {throw 'Environment variable TWELVEDATA_API_KEY is not set'}
 
-$symbols = [ordered]@{
-    'EMR' = 'Emerson Electric'
-    'ROK' = 'Rockwell Automation'
-    'HON' = 'Honeywell'
-    'ETN' = 'Eaton'
-    'PTC' = 'PTC Inc'
-    'RAL' = 'Ralliant'
+# Symbols and company names live in symbols.csv (Symbol,Name columns)
+$symbols = [ordered]@{}
+Import-Csv -Path (Join-Path $PSScriptRoot 'symbols.csv') | ForEach-Object {
+    $symbols[$_.Symbol] = $_.Name
 }
 
 $culture = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
