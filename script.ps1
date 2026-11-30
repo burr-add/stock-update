@@ -103,7 +103,7 @@ $grid.DefaultCellStyle.ForeColor = [System.Drawing.Color]::FromArgb(33, 33, 33)
 # --- Colulmns added manually, no data binding needed
 [void]$grid.Columns.Add('Symbol', 'Symbol')
 [void]$grid.Columns.Add('Company', 'Company')
-[void]$grid.Columns.Add('PrevClose', 'PrevClose')
+[void]$grid.Columns.Add('Prev Close', 'Prev Close')
 [void]$grid.Columns.Add('Close', 'Close')
 [void]$grid.Columns.Add('$ Change', '$ Change')
 [void]$grid.Columns.Add('% Change', '% Change')
