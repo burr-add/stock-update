@@ -47,6 +47,22 @@ $rows = foreach ($sym in $symbols.Keys) {
     }
 }
 
+# --- Add today's quotes to price_history.csv (a rerun replaces today's row) ---
+$historyPath = Join-Path $PSScriptRoot 'price_history.csv'
+if (-not (Test-Path $historyPath)) {throw 'price_history.csv not found. Run backfill-history.ps1 first.'}
+$pulledAt = Get-Date -Format 's'
+$history = @{}
+Import-Csv -Path $historyPath | ForEach-Object { $history["$($_.Date)|$($_.Symbol)"] = $_ }
+foreach ($r in $rows) {
+    if ($null -eq $r.Close) {continue}
+    $date = ([string]$r.AsOf -split ' ')[0]
+    $history["$date|$($r.Symbol)"] = [PSCustomObject]@{
+        Date = $date; Symbol = $r.Symbol; Close = $r.Close; PrevClose = $r.PrevClose
+        Change = $r.Change; PctChange = $r.PctChange; PulledAt = $pulledAt
+    }
+}
+$history.Values | Sort-Object Date, Symbol | Export-Csv -Path $historyPath -NoTypeInformation
+
 # --- Formatting helpers ---
 function Format-Money($v) {
     if($null -eq $v) { 'na'} else {$v.ToString('C2', $culture)}
