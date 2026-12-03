@@ -29,7 +29,7 @@ $rows = foreach ($sym in $symbols.Keys) {
     if(-not $q -or $q.status -eq 'error') {
         [PSCustomObject]@{
             Symbol = $sym; Name = $symbols[$sym]; PrevClose = $null; Close = $null
-            Change = $null; PctChange = $null; AsOf = "Error: $($q.message)" 
+            Change = $null; PctChange = $null; AsOf = "Error: $($q.message)"; MarketOpen = $false 
         }
         continue 
     }
@@ -44,24 +44,34 @@ $rows = foreach ($sym in $symbols.Keys) {
         Change = $close - $prevClose
         PctChange = if ($prevClose -ne 0) {(($close - $prevClose) / $prevClose) * 100} else {$null}
         AsOf = [string]$q.datetime
+        MarketOpen = [bool]$q.is_market_open
     }
 }
 
-# --- Add today's quotes to price_history.csv (a rerun replaces today's row) ---
+# --- Save closed-session prices to price_history.csv (a rerun replaces that day's row) ---
+# Intraday quotes are skipped: their "close" is only the price so far.
 $historyPath = Join-Path $PSScriptRoot 'price_history.csv'
 if (-not (Test-Path $historyPath)) {throw 'price_history.csv not found. Run backfill-history.ps1 first.'}
 $pulledAt = Get-Date -Format 's'
 $history = @{}
 Import-Csv -Path $historyPath | ForEach-Object { $history["$($_.Date)|$($_.Symbol)"] = $_ }
-foreach ($r in $rows) {
-    if ($null -eq $r.Close) {continue}
+$closed = @($rows | Where-Object { $null -ne $_.Close -and -not $_.MarketOpen })
+$intradayCount = @($rows | Where-Object { $null -ne $_.Close -and $_.MarketOpen }).Count
+foreach ($r in $closed) {
     $date = ([string]$r.AsOf -split ' ')[0]
     $history["$date|$($r.Symbol)"] = [PSCustomObject]@{
         Date = $date; Symbol = $r.Symbol; Close = $r.Close; PrevClose = $r.PrevClose
         Change = $r.Change; PctChange = $r.PctChange; PulledAt = $pulledAt
     }
 }
-$history.Values | Sort-Object Date, Symbol | Export-Csv -Path $historyPath -NoTypeInformation
+if ($closed.Count -gt 0) {
+    # Write to a temp file first so a failed write cannot damage the existing history.
+    # The previous version is kept as price_history.csv.bak.
+    $tmpPath = "$historyPath.tmp"
+    $history.Values | Sort-Object Date, Symbol | Export-Csv -Path $tmpPath -NoTypeInformation
+    Copy-Item -Path $historyPath -Destination "$historyPath.bak" -Force
+    Move-Item -Path $tmpPath -Destination $historyPath -Force
+}
 
 # --- Formatting helpers ---
 function Format-Money($v) {
@@ -77,9 +87,15 @@ function Format-Pct($v) {
 $emrRow = $rows | Where-Object {$_.Symbol -eq 'EMR'} | Select-Object -First 1
 $asOf = if ($emrRow) {$emrRow.AsOf} else {'n/a'}
 
+# --- Title date comes from the session date, not today's calendar date ---
+$titleDate = Get-Date -Format 'MMM d, yyyy'
+if ($emrRow -and $emrRow.AsOf -match '^\d{4}-\d{2}-\d{2}') {
+    $titleDate = ([datetime]$matches[0]).ToString('MMM d, yyyy', $culture)
+}
+
 # --- Window ---
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "EMR & Peers - Close $(Get-Date -Format 'MMM d, yyyy')"
+$form.Text = "EMR & Peers - Close $titleDate"
 $form.Size = New-Object System.Drawing.Size(900, 330)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
@@ -174,6 +190,7 @@ $footer.Padding = New-Object System.Windows.Forms.Padding(10, 0, 0, 0)
 $footer.ForeColor = [System.Drawing.Color]::FromArgb(89, 89, 89)
 $footer.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $footer.Text = "Session date: $asOf Pulled: $(Get-Date -Format 'h:mm tt')"
+if ($intradayCount -gt 0) {$footer.Text += '  |  Market open: prices not saved to history'}
 
 $bottomBar.Controls.Add($footer)
 
