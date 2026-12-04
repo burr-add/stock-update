@@ -1,8 +1,23 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
+# --- Run log: one line per run in run-log.txt, so scheduled runs leave a record ---
+$logPath = Join-Path $PSScriptRoot 'run-log.txt'
+function Write-RunLog([string]$message) {
+    "$(Get-Date -Format 's') $message" | Add-Content -Path $logPath
+}
+
 $ApiKey = $env:TWELVEDATA_API_KEY
-if (-not $ApiKey) {throw 'Environment variable TWELVEDATA_API_KEY is not set'}
+if (-not $ApiKey) {
+    Write-RunLog 'ERROR: TWELVEDATA_API_KEY is not set'
+    throw 'Environment variable TWELVEDATA_API_KEY is not set'
+}
+
+# Error text can echo request URLs, so remove the key before it is shown or logged.
+function Hide-ApiKey([string]$text) {
+    if ($ApiKey) {$text = $text.Replace($ApiKey, '***')}
+    $text
+}
 
 # Symbols and company names live in symbols.csv (Symbol,Name columns)
 $symbols = [ordered]@{}
@@ -19,10 +34,16 @@ $uri = "https://api.twelvedata.com/quote?symbol=$symbolList&apikey=$ApiKey"
 try {
     $resp = Invoke-RestMethod -Uri $uri -Method Get
 } catch {
-    throw "API call failed: $($_.Exception.Message)"
+    $msg = Hide-ApiKey "API call failed: $($_.Exception.Message)"
+    Write-RunLog "ERROR: $msg"
+    throw $msg
 }
 
-if ($resp.status -eq 'error') {throw "TwelveData error: $($resp.message)"}
+if ($resp.status -eq 'error') {
+    $msg = Hide-ApiKey "TwelveData error: $($resp.message)"
+    Write-RunLog "ERROR: $msg"
+    throw $msg
+}
 
 $rows = foreach ($sym in $symbols.Keys) {
     $q = $resp.$sym
@@ -51,7 +72,10 @@ $rows = foreach ($sym in $symbols.Keys) {
 # --- Save closed-session prices to price_history.csv (a rerun replaces that day's row) ---
 # Intraday quotes are skipped: their "close" is only the price so far.
 $historyPath = Join-Path $PSScriptRoot 'price_history.csv'
-if (-not (Test-Path $historyPath)) {throw 'price_history.csv not found. Run backfill-history.ps1 first.'}
+if (-not (Test-Path $historyPath)) {
+    Write-RunLog 'ERROR: price_history.csv not found'
+    throw 'price_history.csv not found. Run backfill-history.ps1 first.'
+}
 $pulledAt = Get-Date -Format 's'
 $history = @{}
 Import-Csv -Path $historyPath | ForEach-Object { $history["$($_.Date)|$($_.Symbol)"] = $_ }
@@ -92,6 +116,11 @@ $titleDate = Get-Date -Format 'MMM d, yyyy'
 if ($emrRow -and $emrRow.AsOf -match '^\d{4}-\d{2}-\d{2}') {
     $titleDate = ([datetime]$matches[0]).ToString('MMM d, yyyy', $culture)
 }
+
+# --- Log a summary of this run ---
+$failed = @($rows | Where-Object {$null -eq $_.Close} | ForEach-Object {$_.Symbol})
+$failedText = if ($failed) {$failed -join ','} else {'none'}
+Write-RunLog "OK session=$asOf saved=$($closed.Count) intraday_skipped=$intradayCount failed=$failedText"
 
 # --- Window ---
 $form = New-Object System.Windows.Forms.Form
