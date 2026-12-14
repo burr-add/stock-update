@@ -19,13 +19,36 @@ function Hide-ApiKey([string]$text) {
     $text
 }
 
-# Symbols and company names live in symbols.csv (Symbol,Name columns)
+# Symbols and company names live in symbols.csv (Symbol,Name,Shares columns)
+# Shares is optional; leave it blank to show n/a for Equity Value
 $symbols = [ordered]@{}
+$shares = @{}
 Import-Csv -Path (Join-Path $PSScriptRoot 'symbols.csv') | ForEach-Object {
     $symbols[$_.Symbol] = $_.Name
+    $shares[$_.Symbol] = $_.Shares
 }
 
 $culture = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
+
+# --- Equity value = close x shares from symbols.csv (null when shares is blank) ---
+function Get-EquityValue([string]$sym, [double]$price) {
+    $n = 0.0
+    $raw = ([string]$shares[$sym]) -replace ',', ''
+    if ([double]::TryParse($raw, [System.Globalization.NumberStyles]::Float, $culture, [ref]$n)) {
+        $price * $n
+    } else {
+        $null
+    }
+}
+
+# Large values as $1.23B / $456.78M so the column stays narrow
+function Format-Compact($v) {
+    if ($null -eq $v) { 'n/a' }
+    elseif ($v -ge 1e12) { '$' + ($v / 1e12).ToString('0.00', $culture) + 'T' }
+    elseif ($v -ge 1e9) { '$' + ($v / 1e9).ToString('0.00', $culture) + 'B' }
+    elseif ($v -ge 1e6) { '$' + ($v / 1e6).ToString('0.00', $culture) + 'M' }
+    else { Format-Money $v }
+}
 
 # --- API call, one batched call for all symbols ---
 $symbolList = $symbols.Keys -join ','
@@ -50,7 +73,7 @@ $rows = foreach ($sym in $symbols.Keys) {
     if(-not $q -or $q.status -eq 'error') {
         [PSCustomObject]@{
             Symbol = $sym; Name = $symbols[$sym]; PrevClose = $null; Close = $null
-            Change = $null; PctChange = $null; AsOf = "Error: $($q.message)"; MarketOpen = $false 
+            Change = $null; PctChange = $null; EquityValue = $null; AsOf = "Error: $($q.message)"; MarketOpen = $false 
         }
         continue 
     }
@@ -64,6 +87,7 @@ $rows = foreach ($sym in $symbols.Keys) {
         Close = $close
         Change = $close - $prevClose
         PctChange = if ($prevClose -ne 0) {(($close - $prevClose) / $prevClose) * 100} else {$null}
+        EquityValue = Get-EquityValue $sym $close
         AsOf = [string]$q.datetime
         MarketOpen = [bool]$q.is_market_open
     }
@@ -165,6 +189,7 @@ $grid.DefaultCellStyle.ForeColor = [System.Drawing.Color]::FromArgb(33, 33, 33)
 [void]$grid.Columns.Add('Close', 'Close')
 [void]$grid.Columns.Add('$ Change', '$ Change')
 [void]$grid.Columns.Add('% Change', '% Change')
+[void]$grid.Columns.Add('Equity Value', 'Equity Value')
 [void]$grid.Columns.Add('As Of', 'As Of')
 
 $right = [System.Windows.Forms.DataGridViewContentAlignment]::MiddleRight
@@ -175,7 +200,8 @@ $grid.Columns[2].DefaultCellStyle.Alignment = $right
 $grid.Columns[3].DefaultCellStyle.Alignment = $right
 $grid.Columns[4].DefaultCellStyle.Alignment = $right
 $grid.Columns[5].DefaultCellStyle.Alignment = $right
-$grid.Columns[6].DefaultCellStyle.Alignment = $center
+$grid.Columns[6].DefaultCellStyle.Alignment = $right
+$grid.Columns[7].DefaultCellStyle.Alignment = $center
 $grid.Columns[0].DefaultCellStyle.Alignment = $left
 $grid.Columns[1].DefaultCellStyle.Alignment = $left
 
@@ -191,6 +217,7 @@ foreach ($r in $rows) {
         (Format-Money $r.Close),
         (Format-Money $r.Change),
         (Format-Pct $r.PctChange),
+        (Format-Compact $r.EquityValue),
         $r.AsOf
     )
     $row = $grid.Rows[$idx]
